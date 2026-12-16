@@ -5,6 +5,11 @@ on:
   workflow_run:
     workflows: ["PR preview build"]
     types: [completed]
+  pull_request_target:
+    types: [closed]
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
 
 permissions:
   actions: read
@@ -13,43 +18,53 @@ permissions:
 
 concurrency:
   group: gh-pages
-  cancel-in-progress: false
+  queue: max
 
 jobs:
-  deploy:
+  preview:
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'success'
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: /.github/scripts/previews.cjs
+          sparse-checkout-cone-mode: false
+
+      - name: Remove closed previews
+        if: github.event_name != 'workflow_run'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { cleanup } = require('./.github/scripts/previews.cjs');
+            await cleanup(github, context.repo, context.payload.number);
+
+      - if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v8
         with:
           name: preview
           path: preview
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check the pull request number
+      - name: Check the current pull request
+        if: github.event_name == 'workflow_run'
         id: pr
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          number="$(cat preview/pr-number)"
-          if ! [[ "$number" =~ ^[0-9]+$ ]]; then
-            echo "Not a pull request number: $number"
-            exit 1
-          fi
-          pr_sha="$(gh api "repos/${{ github.repository }}/pulls/$number" --jq .head.sha)"
-          if [ "$pr_sha" != "$HEAD_SHA" ]; then
-            # The pull request got new commits; their build will deploy instead.
-            echo "Build is for $HEAD_SHA but pull request #$number is at $pr_sha; skipping."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "number=$number" >> "$GITHUB_OUTPUT"
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { readFileSync } = require('node:fs');
+            const { currentPreview } = require('./.github/scripts/previews.cjs');
+            const number = readFileSync('preview/pr-number', 'utf8').trim();
+            if (await currentPreview(github, context.repo, context.payload.workflow_run, number)) {
+              core.setOutput('number', number);
+            }
 
-      - if: steps.pr.outputs.skip != 'true'
+      - if: steps.pr.outputs.number != ''
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -58,30 +73,12 @@ jobs:
           commit_message: "Preview for #${{ steps.pr.outputs.number }}"
 
       - name: Comment the preview link
-        if: steps.pr.outputs.skip != 'true'
+        if: steps.pr.outputs.number != ''
         uses: actions/github-script@v9
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           script: |
-            const { owner, repo } = context.repo;
-            const number = Number(process.env.PR_NUMBER);
-            const url = `https://${owner.toLowerCase()}.github.io/${repo}/pr-${number}/`;
-            const marker = '<!-- naksha-preview -->';
-            const body = [
-              marker,
-              `**Preview:** ${url}`,
-              '',
-              `Built from ${process.env.HEAD_SHA.slice(0, 7)}. It can take a minute or two to appear.`,
-            ].join('\n');
-
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner, repo, issue_number: number,
-            });
-            const existing = comments.find((c) => c.body.includes(marker));
-            if (existing) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
-            } else {
-              await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
-            }
+            const { comment } = require('./.github/scripts/previews.cjs');
+            await comment(github, context.repo, Number(process.env.PR_NUMBER), process.env.HEAD_SHA);

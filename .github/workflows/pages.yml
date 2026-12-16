@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: publish-pages
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   build:
@@ -26,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: main
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -64,7 +65,7 @@ jobs:
         run: |
           tar -czf map.tar.gz -C public map
           gh release create "basemap-v1-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" map.tar.gz \
-            --target "$GITHUB_SHA" --prerelease --latest=false --title "Campus tiles $(date -u +%F)"
+            --target "$(git rev-parse HEAD)" --prerelease --latest=false --title "Campus tiles $(date -u +%F)"
 
       - name: Check for a preview branch
         id: previews
