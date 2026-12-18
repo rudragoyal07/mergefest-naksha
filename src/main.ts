@@ -833,7 +833,7 @@ if (!supportsWebGL2(() => document.createElement('canvas'))) {
     root.setAttribute('aria-label', `${name}, ${label}`);
 
     const title = document.createElement('h2');
-    title.textContent = category;
+    title.textContent = name;
     const tag = document.createElement('p');
     tag.className = 'place-category';
     tag.style.setProperty('--dot-light', color);
