@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, proof/44-browser-ci]
   pull_request:
 
 permissions:
