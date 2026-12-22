@@ -1,0 +1,63 @@
+name: Campus map reuse proof
+run-name: ${{ github.event.head_commit.message }}
+
+on:
+  push:
+    branches: [proof/316-map-inputs]
+
+permissions:
+  contents: read
+
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Test CBRI, geometry, display-only changes and missing metadata
+        run: node --test test/map-inputs.test.ts
+      - uses: actions/cache@v4
+        with:
+          path: map.tar.gz
+          key: campus-map-316-6743631
+      - name: Check the saved map with the Pages input check
+        id: map
+        shell: bash
+        run: |
+          git diff --name-only HEAD^ HEAD
+          if [[ -f map.tar.gz ]] && tar -xOzf map.tar.gz map/inputs.sha256 | node scripts/map-inputs.ts
+          then
+            echo "decision=reuse" >> "$GITHUB_OUTPUT"
+            mkdir -p public
+            tar -xzf map.tar.gz -C public
+          else
+            echo "No matching checked map. Rebuilding."
+            echo "decision=rebuild" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.map.outputs.decision == 'rebuild'
+        uses: ./.github/actions/build-map
+      - name: Verify the checked map and the preview input check
+        shell: bash
+        env:
+          DECISION: ${{ steps.map.outputs.decision }}
+        run: |
+          npm run check:map
+          node scripts/map-inputs.ts < public/map/inputs.sha256
+          if [[ "$(git diff --name-only HEAD^ HEAD)" == README.md ]]; then
+            test "$DECISION" == reuse
+          else
+            test "$DECISION" == rebuild
+            tar -czf map.tar.gz -C public map
+          fi
+          echo "Map decision: **$DECISION**" >> "$GITHUB_STEP_SUMMARY"
+          echo "Checked archive: $(sha256sum map.tar.gz)" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum map.tar.gz
+          cat public/map/inputs.sha256
