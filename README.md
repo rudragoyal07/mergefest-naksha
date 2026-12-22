@@ -344,3 +344,5 @@ The place data in `data/` comes from OpenStreetMap and is under the [Open Databa
 <br /><br />
 <a href="#readme-top">⬆ Back to top</a>
 </div>
+
+For this fork-only check, the map archive is reused after a documentation change.
